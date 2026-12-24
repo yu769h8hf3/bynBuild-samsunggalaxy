@@ -1,0 +1,81 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter 3.24.5
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android platform files
+        run: |
+          flutter create --platforms=android --project-name samsung_icons --org com.samicon /tmp/tmpapp
+          mkdir -p android
+          cp -r /tmp/tmpapp/android/* ./android/
+          rm -f android/local.properties
+
+      - name: Copy native MainActivity.kt
+        run: |
+          mkdir -p android/app/src/main/kotlin/com/samicon/samsung_icons
+          cp native/MainActivity.kt android/app/src/main/kotlin/com/samicon/samsung_icons/MainActivity.kt
+
+      - name: Patch AndroidManifest (permissions + launcher HOME + label)
+        run: |
+          python3 << 'EOF'
+          import re
+          path = 'android/app/src/main/AndroidManifest.xml'
+          with open(path) as f:
+              m = f.read()
+
+          if 'QUERY_ALL_PACKAGES' not in m:
+              m = m.replace(
+                  '<application',
+                  '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>\n    <application',
+                  1
+              )
+
+          if 'android.intent.category.HOME' not in m:
+              m = m.replace(
+                  '<category android:name="android.intent.category.LAUNCHER"/>',
+                  '<category android:name="android.intent.category.LAUNCHER"/>\n'
+                  '                <category android:name="android.intent.category.HOME"/>\n'
+                  '                <category android:name="android.intent.category.DEFAULT"/>',
+                  1
+              )
+
+          m = re.sub(r'android:label="[^"]*"', 'android:label="Samsung Icons"', m, count=1)
+
+          with open(path, 'w') as f:
+              f.write(m)
+          print("Manifest patched")
+          EOF
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-icons-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
